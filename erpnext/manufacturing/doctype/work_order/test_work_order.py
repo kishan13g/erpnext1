@@ -700,6 +700,7 @@ class TestWorkOrder(ERPNextTestSuite):
 			bom.with_operations = 1
 			operation = make_operation(operation="Batch Size Operation")
 			operation.create_job_card_based_on_batch_size = 1
+			operation.batch_size = 0
 			operation.save()
 
 			bom.append(
