@@ -51,7 +51,9 @@ from erpnext.stock.get_item_details import (
 )
 from erpnext.stock.serial_batch_bundle import (
 	SerialBatchCreation,
+	get_batches_from_bundle,
 	get_empty_batches_based_work_order,
+	get_serial_nos_from_bundle,
 	get_serial_or_batch_items,
 )
 from erpnext.stock.stock_ledger import NegativeStockError, get_previous_sle, get_valuation_rate
@@ -243,6 +245,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 		self.validate_bom()
 		self.set_process_loss_qty()
 		self.validate_company_in_accounting_dimension()
+		self.set_serial_no_batch_for_finished_good()
+		self.validate_finished_good_serial_batch_for_work_order()
 
 		if self.purpose in ("Manufacture", "Repack"):
 			self.mark_finished_and_secondary_items()
@@ -3509,6 +3513,79 @@ class StockEntry(StockController, SubcontractingInwardController):
 							_("Batch {0} of Item {1} is disabled.").format(item.batch_no, item.item_code)
 						)
 
+	def validate_finished_good_serial_batch_for_work_order(self):
+		if not (
+			self.purpose == "Manufacture"
+			and self.work_order
+			and self.pro_doc.track_semi_finished_goods != 1
+			and cint(
+				frappe.db.get_single_value(
+					"Manufacturing Settings", "make_serial_no_batch_from_work_order", cache=True
+				)
+			)
+			and (self.pro_doc.has_serial_no or self.pro_doc.has_batch_no)
+		):
+			return
+
+		for row in self.items:
+			if not row.is_finished_item:
+				continue
+
+			if not (row.serial_no or row.batch_no or row.serial_and_batch_bundle):
+				frappe.throw(
+					_(
+						"Row {0}: Serial and Batch Bundle is required for"
+						" finished good item {1} in a Manufacture entry."
+					).format(row.idx, frappe.bold(row.item_code))
+				)
+
+			serial_nos = get_serial_nos(row.serial_no) if row.serial_no else []
+			batch_nos = [row.batch_no] if row.batch_no else []
+
+			if not serial_nos and self.pro_doc.has_serial_no and row.serial_and_batch_bundle:
+				serial_nos = get_serial_nos_from_bundle(row.serial_and_batch_bundle)
+
+			if not batch_nos and self.pro_doc.has_batch_no and row.serial_and_batch_bundle:
+				batch_nos = list(get_batches_from_bundle(row.serial_and_batch_bundle).keys())
+
+			if self.pro_doc.has_serial_no and serial_nos:
+				valid_serial_nos = frappe.get_all(
+					"Serial No",
+					filters={"name": ("in", serial_nos), "work_order": self.work_order},
+					pluck="name",
+				)
+
+				invalid_serial_nos = list(set(serial_nos) - set(valid_serial_nos))
+				if invalid_serial_nos:
+					frappe.throw(
+						_(
+							"Serial No(s) {0} do not belong to Work Order {1}. "
+							"Only serial numbers created from this work order are allowed for the finished good."
+						).format(
+							frappe.bold(", ".join(invalid_serial_nos)),
+							frappe.bold(self.work_order),
+						)
+					)
+
+			if self.pro_doc.has_batch_no and batch_nos:
+				valid_batch_nos = frappe.get_all(
+					"Batch",
+					filters={"name": ("in", batch_nos), "reference_name": self.work_order},
+					pluck="name",
+				)
+
+				invalid_batch_nos = list(set(batch_nos) - set(valid_batch_nos))
+				if invalid_batch_nos:
+					frappe.throw(
+						_(
+							"Batch(es) {0} do not belong to Work Order {1}. "
+							"Only batches created from this work order are allowed for the finished good."
+						).format(
+							frappe.bold(", ".join(invalid_batch_nos)),
+							frappe.bold(self.work_order),
+						)
+					)
+
 	def update_subcontract_order_supplied_items(self):
 		if self.get(self.subcontract_data.order_field) and (
 			self.purpose in ["Send to Subcontractor", "Material Transfer"] or self.is_return
@@ -3660,7 +3737,8 @@ class StockEntry(StockController, SubcontractingInwardController):
 
 	def set_serial_no_batch_for_finished_good(self):
 		if not (
-			(self.pro_doc.has_serial_no or self.pro_doc.has_batch_no)
+			self.pro_doc
+			and (self.pro_doc.has_serial_no or self.pro_doc.has_batch_no)
 			and frappe.db.get_single_value("Manufacturing Settings", "make_serial_no_batch_from_work_order")
 		):
 			return
