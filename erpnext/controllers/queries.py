@@ -221,15 +221,27 @@ def item_query(
 
 	if filters and isinstance(filters, dict):
 		if filters.get("customer") or filters.get("supplier"):
-			party = filters.get("customer") or filters.get("supplier")
 			item_rules_list = frappe.get_all(
 				"Party Specific Item",
 				filters={
-					"party": ["!=", party],
+					"party": ["!=", filters.get("customer") or filters.get("supplier")],
 					"party_type": "Customer" if filters.get("customer") else "Supplier",
 				},
 				fields=["restrict_based_on", "based_on_value"],
 			)
+
+			party_group_rules_list = frappe.get_all(
+				"Party Specific Item",
+				filters={"party_type": "Customer Group" if filters.get("customer") else "Supplier Group"},
+				fields=["party as party_group", "restrict_based_on", "based_on_value"],
+			)
+			party_doctype = "Customer" if filters.get("customer") else "Supplier"
+			party_name = filters.get("customer") or filters.get("supplier")
+			group_field = "customer_group" if party_doctype == "Customer" else "supplier_group"
+			current_party_group = frappe.get_value(party_doctype, party_name, group_field)
+			for rule in party_group_rules_list:
+				if current_party_group != rule.party_group:
+					item_rules_list.append(rule)
 
 			filters_dict = {}
 			for rule in item_rules_list:
