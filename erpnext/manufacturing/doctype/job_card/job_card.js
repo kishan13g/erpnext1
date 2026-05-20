@@ -286,9 +286,12 @@ frappe.ui.form.on("Job Card", {
 				});
 			}
 
-			frm.add_custom_button(__("Complete Job"), () => {
+			let complete_btn = frm.add_custom_button(__("Complete Job"), () => {
 				frm.trigger("complete_job_card");
 			});
+
+			complete_btn.addClass("btn-success");
+			complete_btn.removeClass("btn-default");
 
 			frm.trigger("make_dashboard");
 			return true;
@@ -656,13 +659,29 @@ frappe.ui.form.on("Job Card", {
 
 		frm.dashboard.refresh();
 
+		const { time_logs, status } = frm.doc;
+		const last_log_complete = time_logs?.length && time_logs[cint(time_logs.length) - 1].to_time;
+		const is_on_hold = status === "On Hold";
+
+		// Color the timer pill to reflect job state: green = running, orange = paused, gray = complete.
+		const [timer_color, timer_bg, timer_border] = is_on_hold
+			? ["var(--orange-500, #f97316)", "var(--orange-50, #fff7ed)", "var(--orange-200, #fed7aa)"]
+			: last_log_complete
+			? ["var(--gray-600, #6b7280)", "var(--gray-50, #f9fafb)", "var(--gray-300, #d1d5db)"]
+			: ["var(--green-600, #16a34a)", "var(--green-50, #f0fdf4)", "var(--green-200, #bbf7d0)"];
+
 		const timer_html = `
-			<div class="stopwatch" style="font-weight:bold;margin:0px 13px 0px 2px;
-				color:#545454;font-size:18px;display:inline-block;vertical-align:text-bottom;">
+			<div class="stopwatch" style="
+				display:inline-flex;align-items:center;
+				font-family:var(--monospace-font,'Courier New',monospace);
+				font-size:15px;font-weight:700;letter-spacing:1.5px;
+				color:${timer_color};background:${timer_bg};
+				border:1px solid ${timer_border};border-radius:6px;
+				padding:3px 10px;margin:0 6px;vertical-align:middle;">
 				<span class="hours">00</span>
-				<span class="colon">:</span>
+				<span class="colon" style="opacity:0.6;margin:0 2px;">:</span>
 				<span class="minutes">00</span>
-				<span class="colon">:</span>
+				<span class="colon" style="opacity:0.6;margin:0 2px;">:</span>
 				<span class="seconds">00</span>
 			</div>`;
 
@@ -694,9 +713,6 @@ frappe.ui.form.on("Job Card", {
 				update_stopwatch(current_increment);
 			}, 1000);
 		};
-
-		const { time_logs, status } = frm.doc;
-		const last_log_complete = time_logs?.length && time_logs[cint(time_logs.length) - 1].to_time;
 
 		if (last_log_complete) {
 			update_stopwatch(current_increment);
