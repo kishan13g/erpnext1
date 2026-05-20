@@ -1299,8 +1299,12 @@ class WorkOrder(Document):
 			)
 
 			for d in data:
+				create_job_card_based_on_batch_size, operation_batch_size = frappe.get_cached_value(
+					"Operation", d.operation, ["create_job_card_based_on_batch_size", "batch_size"]
+				)
+				d.batch_size = operation_batch_size or d.batch_size
 				if not d.fixed_time:
-					if frappe.get_value("Operation", d.operation, "create_job_card_based_on_batch_size"):
+					if create_job_card_based_on_batch_size:
 						qty = d.batch_size
 
 					if exploded:
