@@ -98,6 +98,76 @@ class Analytics:
 
 		self.filters["company"] = company_list
 
+	def get_user_permission_filters(self):
+		filters = {}
+		doc_type = self.filters.doc_type
+
+		doc_permission_field_map = {
+			"Quotation": {
+				"Territory": "territory",
+				"Customer Group": "customer_group",
+				"Customer": "party_name",
+			},
+			"Sales Order": {
+				"Territory": "territory",
+				"Customer Group": "customer_group",
+				"Customer": "customer",
+			},
+			"Delivery Note": {
+				"Territory": "territory",
+				"Customer Group": "customer_group",
+				"Customer": "customer",
+			},
+			"Sales Invoice": {
+				"Territory": "territory",
+				"Customer Group": "customer_group",
+				"Customer": "customer",
+			},
+			"Purchase Invoice": {
+				"Supplier": "supplier",
+			},
+		}
+
+		for permission_doctype, fieldname in doc_permission_field_map.get(doc_type, {}).items():
+			permitted = self.get_permitted_values(permission_doctype)
+			if permitted is not None:
+				filters[fieldname] = ["in", permitted]
+
+		if doc_type == "Payment Entry":
+			if self.filters.tree_type == "Supplier":
+				permitted_suppliers = self.get_permitted_values("Supplier")
+				if permitted_suppliers is not None:
+					filters["party_type"] = "Supplier"
+					filters["party"] = ["in", permitted_suppliers]
+			else:
+				permitted_customers = self.get_permitted_values("Customer")
+				if permitted_customers is not None:
+					filters["party_type"] = "Customer"
+					filters["party"] = ["in", permitted_customers]
+
+		return filters
+
+	def get_permitted_values(self, doctype):
+		from frappe.permissions import get_user_permissions
+
+		user_perms = get_user_permissions(frappe.session.user)
+		raw = user_perms.get(doctype, [])
+		if not raw:
+			return None
+
+		permitted = {p["doc"] for p in raw}
+
+		tree_doctypes = {"Territory", "Customer Group", "Item Group", "Supplier Group"}
+		if doctype in tree_doctypes:
+			for doc in list(permitted):
+				lft, rgt = frappe.db.get_value(doctype, doc, ["lft", "rgt"]) or (None, None)
+				if lft and rgt:
+					permitted.update(
+						frappe.get_all(doctype, filters={"lft": [">", lft], "rgt": ["<", rgt]}, pluck="name")
+					)
+
+		return list(permitted)
+
 	def run(self):
 		self.update_company_list_for_parent_company()
 		self.get_columns()
@@ -250,6 +320,8 @@ class Analytics:
 		if self.filters.doc_type in ["Sales Invoice", "Purchase Invoice", "Payment Entry"]:
 			filters.update({"is_opening": "No"})
 
+		filters.update(self.get_user_permission_filters())
+
 		self.entries = frappe.get_all(
 			self.filters.doc_type, fields=[entity, entity_name, value_field, self.date_field], filters=filters
 		)
@@ -267,7 +339,7 @@ class Analytics:
 		doctype = DocType(self.filters.doc_type)
 		doctype_item = DocType(f"{self.filters.doc_type} Item")
 
-		self.entries = (
+		query = (
 			frappe.qb.from_(doctype_item)
 			.join(doctype)
 			.on(doctype.name == doctype_item.parent)
@@ -283,7 +355,12 @@ class Analytics:
 				& (doctype.company.isin(self.filters.company))
 				& (doctype[self.date_field].between(self.filters.from_date, self.filters.to_date))
 			)
-		).run(as_dict=True)
+		)
+
+		for field, values in self.get_user_permission_filters().items():
+			query = query.where(doctype[field].isin(values[1]))
+
+		self.entries = query.run(as_dict=True)
 
 		self.entity_names = {}
 		for d in self.entries:
@@ -312,6 +389,8 @@ class Analytics:
 		if self.filters.doc_type in ["Sales Invoice", "Purchase Invoice", "Payment Entry"]:
 			filters.update({"is_opening": "No"})
 
+		filters.update(self.get_user_permission_filters())
+
 		self.entries = frappe.get_all(
 			self.filters.doc_type,
 			fields=[entity_field, value_field, self.date_field],
@@ -328,7 +407,7 @@ class Analytics:
 		doctype = DocType(self.filters.doc_type)
 		doctype_item = DocType(f"{self.filters.doc_type} Item")
 
-		self.entries = (
+		query = (
 			frappe.qb.from_(doctype_item)
 			.join(doctype)
 			.on(doctype.name == doctype_item.parent)
@@ -342,7 +421,12 @@ class Analytics:
 				& (doctype.company.isin(self.filters.company))
 				& (doctype[self.date_field].between(self.filters.from_date, self.filters.to_date))
 			)
-		).run(as_dict=True)
+		)
+
+		for field, values in self.get_user_permission_filters().items():
+			query = query.where(doctype[field].isin(values[1]))
+
+		self.entries = query.run(as_dict=True)
 
 		self.get_groups()
 
@@ -366,6 +450,8 @@ class Analytics:
 
 		if self.filters.doc_type in ["Sales Invoice", "Purchase Invoice", "Payment Entry"]:
 			filters.update({"is_opening": "No"})
+
+		filters.update(self.get_user_permission_filters())
 
 		self.entries = frappe.get_all(
 			self.filters.doc_type, fields=[entity, value_field, self.date_field], filters=filters
